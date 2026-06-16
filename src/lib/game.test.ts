@@ -9,6 +9,7 @@ import {
   getSellPrice,
   getWeaponRank,
   simulateEnhance,
+  simulateEnhanceMany,
   sellWeapon,
   watchRewardedAd,
 } from "./game";
@@ -46,11 +47,13 @@ describe("Weapon Breaker game economy", () => {
     assert.ok(soldPlusOne.state.gold <= base.gold, `+1 loop should not print gold: ${soldPlusOne.state.gold} > ${base.gold}`);
   });
 
-  it("keeps every raw enhancement attempt near a 0.99 expected return", () => {
-    for (let level = 1; level <= getMaxLevel(); level += 1) {
+  it("uses a more playable return curve after the anti-arbitrage first level", () => {
+    assert.ok(getExpectedAttemptReturn(1) <= 0.99);
+
+    for (let level = 2; level <= getMaxLevel(); level += 1) {
       const expectedReturn = getExpectedAttemptReturn(level);
-      assert.ok(expectedReturn <= 0.995, `+${level} return too high: ${expectedReturn}`);
-      assert.ok(expectedReturn >= 0.985, `+${level} return too low: ${expectedReturn}`);
+      assert.ok(expectedReturn <= 1.011, `+${level} return too high: ${expectedReturn}`);
+      assert.ok(expectedReturn >= 1.004, `+${level} return too low: ${expectedReturn}`);
     }
   });
 
@@ -60,9 +63,16 @@ describe("Weapon Breaker game economy", () => {
     assert.ok(getEnhanceRule(80).successRate < 0.001);
   });
 
+  it("keeps early destruction gentler before high-risk levels", () => {
+    assert.equal(getEnhanceRule(1).destroyRate, 0);
+    assert.ok(getEnhanceRule(5).destroyRate <= 0.04);
+    assert.ok(getEnhanceRule(10).destroyRate <= 0.14);
+    assert.ok(getEnhanceRule(30).destroyRate >= 0.45);
+  });
+
   it("keeps fail-stay probability lower so failure feels dangerous", () => {
-    for (const level of [10, 20, 40, 80]) {
-      assert.ok(getEnhanceRule(level).keepRate <= 0.35, `+${level} keep is too high`);
+    for (const level of [20, 40, 80]) {
+      assert.ok(getEnhanceRule(level).keepRate <= 0.5, `+${level} keep is too high`);
     }
   });
 
@@ -98,6 +108,19 @@ describe("Weapon Breaker game economy", () => {
     assert.equal(result.state.stats.totalDestroyed, 0);
     assert.equal(result.state.inventory.protectionScrolls, 0);
     assert.match(result.message, /방지권/);
+  });
+
+  it("can run repeated enhancement attempts for +5 and +10 buttons", () => {
+    const state = createInitialState();
+    state.gold = 1_000_000;
+
+    const plusFive = simulateEnhanceMany(state, 5, { rolls: [0.01, 0.01, 0.01, 0.01, 0.01], useProtection: false });
+    assert.equal(plusFive.state.weapon.level, 5);
+    assert.equal(plusFive.attempts, 5);
+
+    const plusTen = simulateEnhanceMany(state, 10, { rolls: Array.from({ length: 10 }, () => 0.01), useProtection: false });
+    assert.equal(plusTen.state.weapon.level, 10);
+    assert.equal(plusTen.attempts, 10);
   });
 
   it("selling a weapon adds its sell price and resets the weapon", () => {

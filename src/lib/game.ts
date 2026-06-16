@@ -53,8 +53,18 @@ export type GameResult = {
   message: string;
 };
 
+export type EnhanceManyOptions = {
+  rolls?: number[];
+  useProtection: boolean;
+  useLuckyStone?: boolean;
+};
+
+export type EnhanceManyResult = GameResult & {
+  attempts: number;
+};
+
 const MAX_LEVEL = 100;
-const TARGET_RETURN = 0.99;
+const TARGET_RETURN = 1.006;
 const STORAGE_LOG_LIMIT = 36;
 const sellPriceMemo = new Map<number, number>([[0, 0]]);
 
@@ -203,6 +213,39 @@ export function simulateEnhance(input: GameState, options: EnhanceOptions): Game
   return withLog(state, "danger", `+${currentLevel} 무기가 파괴되었습니다. 새 녹슨 검으로 다시 시작합니다.`);
 }
 
+export function simulateEnhanceMany(input: GameState, targetIncrease: number, options: EnhanceManyOptions): EnhanceManyResult {
+  let state = cloneState(input);
+  const startLevel = state.weapon.level;
+  const targetLevel = Math.min(MAX_LEVEL, startLevel + Math.max(1, Math.floor(targetIncrease)));
+  let attempts = 0;
+  let lastMessage = "";
+
+  while (state.weapon.level < targetLevel) {
+    const before = state;
+    const result = simulateEnhance(state, {
+      roll: options.rolls?.[attempts],
+      useProtection: options.useProtection,
+      useLuckyStone: options.useLuckyStone,
+    });
+
+    state = result.state;
+    lastMessage = result.message;
+
+    if (state.stats.totalAttempts === before.stats.totalAttempts) break;
+
+    attempts += 1;
+
+    if (state.weapon.level === 0 && before.weapon.level > 0) break;
+    if (state.gold < getEnhanceRule(Math.min(MAX_LEVEL, state.weapon.level + 1)).cost) break;
+  }
+
+  return {
+    state,
+    attempts,
+    message: attempts > 0 ? `${attempts}회 연속 제련 완료. ${lastMessage}` : lastMessage || "연속 제련을 시작할 수 없습니다.",
+  };
+}
+
 export function sellWeapon(input: GameState): GameResult {
   const state = cloneState(input);
   const level = state.weapon.level;
@@ -263,7 +306,7 @@ export function rateLabel(value: number): string {
 
 function getRates(level: number): Pick<EnhanceRule, "successRate" | "keepRate" | "destroyRate"> {
   const successRate = Math.max(0.00025, 0.99 * Math.exp(-0.035 * Math.pow(level - 1, 1.32)));
-  let destroyRate = level === 1 ? 0 : Math.min(0.9, Math.max(0.005, 0.025 * level + Math.max(0, level - 15) * 0.008));
+  let destroyRate = Math.min(0.9, getBaseDestroyRate(level));
 
   if (successRate + destroyRate > 0.99) {
     destroyRate = 0.99 - successRate;
@@ -276,6 +319,14 @@ function getRates(level: number): Pick<EnhanceRule, "successRate" | "keepRate" |
     keepRate: roundRate(keepRate),
     destroyRate: roundRate(1 - roundRate(successRate) - roundRate(keepRate)),
   };
+}
+
+function getBaseDestroyRate(level: number): number {
+  if (level <= 4) return 0;
+  if (level <= 10) return (level - 4) * 0.018;
+  if (level <= 20) return 0.12 + (level - 10) * 0.022;
+  if (level <= 30) return 0.34 + (level - 20) * 0.018;
+  return 0.52 + Math.min(0.38, (level - 30) * 0.008);
 }
 
 function withLog(state: GameState, tone: GameLog["tone"], message: string): GameResult {

@@ -17,6 +17,7 @@ import {
   rateLabel,
   sellWeapon,
   simulateEnhance,
+  simulateEnhanceMany,
   watchRewardedAd,
 } from "@/lib/game";
 
@@ -68,7 +69,7 @@ export default function Home() {
             <p className="text-sm font-semibold uppercase tracking-[0.35em] text-pink-200">web forge prototype</p>
             <h1 className="mt-2 text-4xl font-black tracking-tight sm:text-6xl">Weapon Breaker</h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-zinc-300 sm:text-base">
-              제련은 초반엔 쉽게 붙지만, 강화가 올라갈수록 성공률이 극단적으로 낮아지고 파괴 위험이 커집니다. 대신 판매 보상은 0.99 기대값 공식에 맞춰 파격적으로 폭증합니다.
+              제련은 초반엔 더 오래 즐길 수 있게 완만하고, 강화가 올라갈수록 성공률이 극단적으로 낮아지고 파괴 위험이 커집니다. 판매 보상은 플레이 감을 위해 +2부터 약간 유리한 기대값으로 재설계했습니다.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3 text-right sm:grid-cols-4 md:min-w-[520px]">
@@ -125,8 +126,10 @@ export default function Home() {
                   />
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
                   <ActionButton primary onClick={() => apply(simulateEnhance(state, { useProtection, useLuckyStone }))}>제련하기</ActionButton>
+                  <ActionButton onClick={() => apply(simulateEnhanceMany(state, 5, { useProtection, useLuckyStone }))}>+5 도전</ActionButton>
+                  <ActionButton onClick={() => apply(simulateEnhanceMany(state, 10, { useProtection, useLuckyStone }))}>+10 도전</ActionButton>
                   <ActionButton onClick={() => apply(sellWeapon(state))}>판매 {formatGold(getSellPrice(state.weapon.level))}G</ActionButton>
                   <ActionButton onClick={() => apply(watchRewardedAd(state))}>광고 보상</ActionButton>
                   <ActionButton onClick={() => apply(buyStarterWeapon(state))}>새 무기</ActionButton>
@@ -142,10 +145,10 @@ export default function Home() {
                 <Metric label="파괴 방지권" value={`${state.inventory.protectionScrolls}장`} accent="text-sky-200" />
                 <Metric label="행운석" value={`${state.inventory.luckyStones}개`} accent="text-emerald-200" />
                 <Metric label="현재 판매가" value={`${formatGold(getSellPrice(state.weapon.level))}G`} accent="text-amber-200" />
-                <Metric label="99% 기대값" value={`${expectedReturn.toFixed(2)}%`} accent="text-pink-200" />
+                <Metric label="기본 기대값" value={`${expectedReturn.toFixed(2)}%`} accent="text-pink-200" />
               </div>
               <p className="mt-4 text-xs leading-5 text-zinc-400">
-                표시 기대값은 `성공 시 다음 판매가 + 유지 시 현재 판매가`를 `현재 판매가 + 제련비`로 나눈 값입니다. 방지권/행운석은 별도 보너스라 기본 경제식에는 넣지 않았습니다.
+                표시 기대값은 `성공 시 다음 판매가 + 유지 시 현재 판매가`를 `현재 판매가 + 제련비`로 나눈 값입니다. +1 반복 차익은 막고, +2부터는 골드가 너무 빨리 마르지 않게 약간 유리하게 잡았습니다.
               </p>
             </div>
 
