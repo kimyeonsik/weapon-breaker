@@ -53,9 +53,10 @@ export type GameResult = {
   message: string;
 };
 
-const MAX_LEVEL = 20;
-const BASE_SELL_PRICE = 1_000;
+const MAX_LEVEL = 100;
+const TARGET_RETURN = 0.99;
 const STORAGE_LOG_LIMIT = 36;
+const sellPriceMemo = new Map<number, number>([[0, 0]]);
 
 export function createInitialState(): GameState {
   return {
@@ -75,34 +76,58 @@ export function createInitialState(): GameState {
     ad: {
       nextRewardAt: 0,
     },
-    logs: [makeLog("neutral", "Weapon Breaker에 오신 걸 환영합니다. +20 전설 무기를 노려보세요.")],
+    logs: [makeLog("neutral", `Weapon Breaker에 오신 걸 환영합니다. +${MAX_LEVEL} 신화 무기를 노려보세요.`)],
   };
 }
 
+export function getMaxLevel(): number {
+  return MAX_LEVEL;
+}
+
 export function getSellPrice(level: number): number {
-  if (level <= 0) return BASE_SELL_PRICE;
-  return Math.round(BASE_SELL_PRICE * Math.pow(1.72, level) + Math.pow(level, 2.8) * 450);
+  const normalizedLevel = clamp(Math.floor(level), 0, MAX_LEVEL);
+  if (sellPriceMemo.has(normalizedLevel)) return sellPriceMemo.get(normalizedLevel)!;
+
+  for (let current = 1; current <= normalizedLevel; current += 1) {
+    if (sellPriceMemo.has(current)) continue;
+
+    const previousSellPrice = getSellPrice(current - 1);
+    const cost = getEnhanceCost(current);
+    const rates = getRates(current);
+    const fairPrice = (TARGET_RETURN * (previousSellPrice + cost) - rates.keepRate * previousSellPrice) / rates.successRate;
+    const pricedForNoArbitrage = current === 1 ? Math.min(Math.floor(fairPrice), cost) : Math.floor(fairPrice);
+    sellPriceMemo.set(current, Math.max(previousSellPrice + 1, pricedForNoArbitrage));
+  }
+
+  return sellPriceMemo.get(normalizedLevel)!;
 }
 
 export function getEnhanceCost(nextLevel: number): number {
-  return Math.round(180 * Math.pow(1.58, nextLevel) + Math.pow(nextLevel, 2.35) * 90);
+  const level = clamp(Math.floor(nextLevel), 1, MAX_LEVEL);
+  return Math.round(140 * Math.pow(1.42, level) + Math.pow(level, 2.15) * 45);
 }
 
 export function getEnhanceRule(nextLevel: number): EnhanceRule {
   const level = clamp(Math.floor(nextLevel), 1, MAX_LEVEL);
-  const successRate = clamp(0.96 - Math.pow(level, 1.18) * 0.034, 0.035, 0.95);
-  const destroyRate = level < 5 ? 0 : clamp((level - 4) * 0.026 + Math.max(0, level - 10) * 0.018, 0, 0.62);
-  const keepRate = clamp(1 - successRate - destroyRate, 0, 0.95);
+  const rates = getRates(level);
 
   return {
     level,
     cost: getEnhanceCost(level),
-    successRate: roundRate(successRate),
-    keepRate: roundRate(keepRate),
-    destroyRate: roundRate(destroyRate),
+    successRate: rates.successRate,
+    keepRate: rates.keepRate,
+    destroyRate: rates.destroyRate,
     sellPrice: getSellPrice(level),
     protectionRequired: getProtectionRequired(level),
   };
+}
+
+export function getExpectedAttemptReturn(nextLevel: number): number {
+  const level = clamp(Math.floor(nextLevel), 1, MAX_LEVEL);
+  const rule = getEnhanceRule(level);
+  const previousSellPrice = getSellPrice(level - 1);
+  const expectedAfterAttempt = rule.successRate * rule.sellPrice + rule.keepRate * previousSellPrice;
+  return expectedAfterAttempt / (previousSellPrice + rule.cost);
 }
 
 export function getProtectionRequired(nextLevel: number): number {
@@ -110,11 +135,17 @@ export function getProtectionRequired(nextLevel: number): number {
   if (nextLevel < 10) return 1;
   if (nextLevel < 13) return 2;
   if (nextLevel < 16) return 4;
-  if (nextLevel < 19) return 7;
-  return 10;
+  if (nextLevel < 21) return 7;
+  if (nextLevel < 31) return 12;
+  if (nextLevel < 51) return 25;
+  if (nextLevel < 76) return 60;
+  return 120;
 }
 
 export function getWeaponRank(level: number): { name: string; className: string } {
+  if (level >= 80) return { name: "우주", className: "text-cyan-100" };
+  if (level >= 50) return { name: "신화", className: "text-fuchsia-100" };
+  if (level >= 30) return { name: "초월", className: "text-violet-200" };
   if (level >= 15) return { name: "전설", className: "text-fuchsia-200" };
   if (level >= 10) return { name: "영웅", className: "text-amber-200" };
   if (level >= 7) return { name: "희귀", className: "text-sky-200" };
@@ -127,7 +158,7 @@ export function simulateEnhance(input: GameState, options: EnhanceOptions): Game
   const currentLevel = state.weapon.level;
 
   if (currentLevel >= MAX_LEVEL) {
-    return withLog(state, "gold", "이미 최고 강화 +20입니다. 팔거나 랭킹에 자랑하세요.");
+    return withLog(state, "gold", `이미 최고 강화 +${MAX_LEVEL}입니다. 팔거나 랭킹에 자랑하세요.`);
   }
 
   const nextLevel = currentLevel + 1;
@@ -176,6 +207,11 @@ export function sellWeapon(input: GameState): GameResult {
   const state = cloneState(input);
   const level = state.weapon.level;
   const price = getSellPrice(level);
+
+  if (level <= 0) {
+    return withLog(state, "neutral", "+0 무기는 판매가가 없습니다. 먼저 제련에 도전하세요.");
+  }
+
   state.gold += price;
   state.weapon.level = 0;
   state.stats.totalSold += 1;
@@ -185,13 +221,8 @@ export function sellWeapon(input: GameState): GameResult {
 
 export function buyStarterWeapon(input: GameState): GameResult {
   const state = cloneState(input);
-  const price = BASE_SELL_PRICE;
-  if (state.gold < price) {
-    return withLog(state, "danger", "새 무기를 살 골드가 부족합니다. 광고 보상으로 재기하세요.");
-  }
-  state.gold -= price;
   state.weapon.level = 0;
-  return withLog(state, "neutral", `새 녹슨 검을 ${formatGold(price)}G에 구매했습니다.`);
+  return withLog(state, "neutral", "새 녹슨 검을 지급했습니다. 기본 무기는 무료지만 판매가도 없습니다.");
 }
 
 export function watchRewardedAd(input: GameState, now = Date.now()): GameResult {
@@ -214,11 +245,37 @@ export function getEconomyRows(): EnhanceRule[] {
 }
 
 export function formatGold(value: number): string {
+  if (value >= 1_000_000_000_000_000_000) {
+    return value.toExponential(2).replace("e+", " × 10^");
+  }
+
+  if (value >= 1_000_000_000_000) {
+    return new Intl.NumberFormat("ko-KR", { notation: "compact", maximumFractionDigits: 2 }).format(value);
+  }
+
   return new Intl.NumberFormat("ko-KR").format(value);
 }
 
 export function rateLabel(value: number): string {
+  if (value < 0.001) return `${(value * 100).toFixed(4)}%`;
   return `${Math.round(value * 1000) / 10}%`;
+}
+
+function getRates(level: number): Pick<EnhanceRule, "successRate" | "keepRate" | "destroyRate"> {
+  const successRate = Math.max(0.00025, 0.99 * Math.exp(-0.035 * Math.pow(level - 1, 1.32)));
+  let destroyRate = level === 1 ? 0 : Math.min(0.9, Math.max(0.005, 0.025 * level + Math.max(0, level - 15) * 0.008));
+
+  if (successRate + destroyRate > 0.99) {
+    destroyRate = 0.99 - successRate;
+  }
+
+  const keepRate = Math.max(0.01, 1 - successRate - destroyRate);
+
+  return {
+    successRate: roundRate(successRate),
+    keepRate: roundRate(keepRate),
+    destroyRate: roundRate(1 - roundRate(successRate) - roundRate(keepRate)),
+  };
 }
 
 function withLog(state: GameState, tone: GameLog["tone"], message: string): GameResult {
@@ -248,5 +305,5 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function roundRate(value: number): number {
-  return Math.round(value * 1000) / 1000;
+  return Math.round(value * 1_000_000) / 1_000_000;
 }

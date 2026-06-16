@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import {
   createInitialState,
   getEnhanceRule,
+  getExpectedAttemptReturn,
+  getMaxLevel,
   getSellPrice,
   getWeaponRank,
   simulateEnhance,
@@ -30,6 +32,38 @@ describe("Weapon Breaker game economy", () => {
     assert.ok(high.cost > mid.cost);
     assert.ok(getSellPrice(14) > getSellPrice(8));
     assert.ok(high.protectionRequired > mid.protectionRequired);
+  });
+
+  it("does not allow basic +0/+1 sell arbitrage", () => {
+    const base = createInitialState();
+    const soldBase = sellWeapon(base);
+
+    assert.equal(soldBase.state.gold, base.gold);
+
+    const success = simulateEnhance(base, { roll: 0.01, useProtection: false });
+    const soldPlusOne = sellWeapon(success.state);
+
+    assert.ok(soldPlusOne.state.gold <= base.gold, `+1 loop should not print gold: ${soldPlusOne.state.gold} > ${base.gold}`);
+  });
+
+  it("keeps every raw enhancement attempt near a 0.99 expected return", () => {
+    for (let level = 1; level <= getMaxLevel(); level += 1) {
+      const expectedReturn = getExpectedAttemptReturn(level);
+      assert.ok(expectedReturn <= 0.995, `+${level} return too high: ${expectedReturn}`);
+      assert.ok(expectedReturn >= 0.985, `+${level} return too low: ${expectedReturn}`);
+    }
+  });
+
+  it("supports far more than 20 enhancement levels with extreme rewards", () => {
+    assert.ok(getMaxLevel() >= 100);
+    assert.ok(getSellPrice(80) > getSellPrice(20) * 10_000);
+    assert.ok(getEnhanceRule(80).successRate < 0.001);
+  });
+
+  it("keeps fail-stay probability lower so failure feels dangerous", () => {
+    for (const level of [10, 20, 40, 80]) {
+      assert.ok(getEnhanceRule(level).keepRate <= 0.35, `+${level} keep is too high`);
+    }
   });
 
   it("successful enhance spends gold and raises weapon level", () => {

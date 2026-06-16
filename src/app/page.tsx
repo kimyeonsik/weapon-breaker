@@ -10,6 +10,8 @@ import {
   GameState,
   getEconomyRows,
   getEnhanceRule,
+  getExpectedAttemptReturn,
+  getMaxLevel,
   getSellPrice,
   getWeaponRank,
   rateLabel,
@@ -18,7 +20,7 @@ import {
   watchRewardedAd,
 } from "@/lib/game";
 
-const STORAGE_KEY = "weapon-breaker:v1";
+const STORAGE_KEY = "weapon-breaker:v2";
 
 export default function Home() {
   const [state, setState] = useState<GameState>(() => createInitialState());
@@ -45,12 +47,13 @@ export default function Home() {
     if (storageReadyRef.current) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
-  const nextLevel = Math.min(state.weapon.level + 1, 20);
+  const maxLevel = getMaxLevel();
+  const nextLevel = Math.min(state.weapon.level + 1, maxLevel);
   const rule = getEnhanceRule(nextLevel);
   const rank = getWeaponRank(state.weapon.level);
   const economyRows = useMemo(() => getEconomyRows(), []);
   const canUseProtection = rule.protectionRequired > 0 && state.inventory.protectionScrolls >= rule.protectionRequired;
-  const expectedReturn = ((rule.successRate * rule.sellPrice + rule.keepRate * getSellPrice(state.weapon.level)) / Math.max(1, rule.cost + getSellPrice(state.weapon.level))) * 100;
+  const expectedReturn = getExpectedAttemptReturn(nextLevel) * 100;
 
   function apply(result: { state: GameState }) {
     setState(result.state);
@@ -65,7 +68,7 @@ export default function Home() {
             <p className="text-sm font-semibold uppercase tracking-[0.35em] text-pink-200">web forge prototype</p>
             <h1 className="mt-2 text-4xl font-black tracking-tight sm:text-6xl">Weapon Breaker</h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-zinc-300 sm:text-base">
-              제련비와 무기 가격이 강화 단계에 따라 폭증하는 강화 시뮬레이터. 장기 기대값은 살짝 불리하지만, 운이 좋으면 고강 무기로 대박을 노립니다.
+              제련은 초반엔 쉽게 붙지만, 강화가 올라갈수록 성공률이 극단적으로 낮아지고 파괴 위험이 커집니다. 대신 판매 보상은 0.99 기대값 공식에 맞춰 파격적으로 폭증합니다.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3 text-right sm:grid-cols-4 md:min-w-[520px]">
@@ -139,10 +142,10 @@ export default function Home() {
                 <Metric label="파괴 방지권" value={`${state.inventory.protectionScrolls}장`} accent="text-sky-200" />
                 <Metric label="행운석" value={`${state.inventory.luckyStones}개`} accent="text-emerald-200" />
                 <Metric label="현재 판매가" value={`${formatGold(getSellPrice(state.weapon.level))}G`} accent="text-amber-200" />
-                <Metric label="단순 기대지표" value={`${expectedReturn.toFixed(1)}%`} accent="text-pink-200" />
+                <Metric label="99% 기대값" value={`${expectedReturn.toFixed(2)}%`} accent="text-pink-200" />
               </div>
               <p className="mt-4 text-xs leading-5 text-zinc-400">
-                기대지표는 현재 무기 가치, 다음 제련 비용, 성공/유지 확률을 단순 반영한 참고값입니다. 실제 목표는 단계별 경제를 99% 근처로 튜닝하는 것입니다.
+                표시 기대값은 `성공 시 다음 판매가 + 유지 시 현재 판매가`를 `현재 판매가 + 제련비`로 나눈 값입니다. 방지권/행운석은 별도 보너스라 기본 경제식에는 넣지 않았습니다.
               </p>
             </div>
 
